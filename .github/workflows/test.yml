@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      # forge-std comes from npm (foundry.toml: libs = ["node_modules"]).
+      - run: npm ci
+      - name: In-process EVM lane (solc-js + ganache)
+        run: npm test
+      - name: Foundry lane (unit, fuzz, invariant, deploy script)
+        run: |
+          forge build --sizes
+          forge test

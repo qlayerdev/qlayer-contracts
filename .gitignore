@@ -1,0 +1,10 @@
+node_modules/
+# solc-js lane (compile.mjs) and Foundry lane (foundry.toml)
+out/
+out-forge/
+cache-forge/
+# Local dev-chain deployments are throwaway; testnet records and broadcasts are kept.
+broadcast/*/31337/
+deployments/local.json
+# Deployer key and RPC settings (see .env.example)
+.env

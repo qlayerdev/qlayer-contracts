@@ -1,0 +1,22 @@
+{
+  "name": "qlayer-contracts",
+  "version": "1.0.0",
+  "description": "QLAYER Genesis registries (Solidity 0.8.28; tested on an in-process EVM and with Foundry)",
+  "main": "index.js",
+  "scripts": {
+    "build": "node compile.mjs",
+    "test": "node compile.mjs && node --test 'test/*.test.mjs'",
+    "test:forge": "forge test",
+    "test:fork": "forge test --match-contract ForkTest --fork-url https://rpc.testnet.chain.robinhood.com"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "ethers": "^6.13.4",
+    "forge-std": "github:foundry-rs/forge-std#v1.17.0",
+    "ganache": "^7.9.2",
+    "solc": "^0.8.28"
+  },
+  "private": true
+}
