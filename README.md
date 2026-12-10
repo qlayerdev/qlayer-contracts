@@ -25,7 +25,7 @@ deployments/             deployment records
 
 ## Build and test
 
-Requires Node.js 20+ and Foundry 1.7+. `forge-std` is installed from npm.
+Requires Node.js 20+ and Foundry 1.7.1 or later; CI runs the version pinned in `.github/workflows/test.yml`. `forge-std` is installed from npm.
 
 ```sh
 npm ci
@@ -67,7 +67,7 @@ forge verify-contract <proofRegistry> src/QProofRegistry.sol:QProofRegistry "${V
 Fixes the two issues found in version 1. Both needed a new contract version: the ABI changed (`getAnchor(commitment, qid)`, `isAnchored`, the new block fields) and a version 2 deployment starts with empty state.
 
 1. **A commitment could be taken first by another identity (C-F1).** Version 1 kept one anchor per commitment across all identities, so someone who learned a commitment before it was anchored could anchor it under an identity of their own, and the subject's own transaction reverted with `AlreadyAnchored`. Anchors are now keyed by `(qid, commitment)`: the same commitment under another identity is an independent record and cannot block or alter the subject's. Covered by `test_fixed_C_F1_anotherIdentityCannotTakeACommitmentFirst` and the invariant suite.
-2. **`block.number` is the parent chain's block (C-F2).** Robinhood Chain is an Arbitrum Orbit chain, where Solidity `block.number` returns the parent chain's block, so a revocation and an anchor in the same parent block could not be ordered. Every record now also carries the chain's own block from `ArbSys(100).arbBlockNumber()` (`registeredArbBlock`, `revokedArbBlock`, `Anchor.arbBlockNumber`, see `src/ArbBlock.sol`). The call is a staticcall capped at 30,000 gas; if it fails or returns nothing (a local dev chain, or a fork, which shows the precompile as a single `INVALID` opcode), the field falls back to `block.number`. Covered by `test_fixed_C_F2_sameParentBlockIsOrderedByTheChainsOwnBlock`.
+2. **`block.number` is the parent chain's block (C-F2).** Robinhood Chain is an Arbitrum Orbit chain, where Solidity `block.number` returns the parent chain's block, so a revocation and an anchor in the same parent block could not be ordered. Every record now also carries the chain's own block from `ArbSys(100).arbBlockNumber()` (`registeredArbBlock`, `revokedArbBlock`, `Anchor.arbBlockNumber`, see `src/ArbBlock.sol`). The call is a staticcall capped at 30,000 gas; if it fails or returns nothing (a local dev chain, or a fork on Foundry before 1.8, which shows the precompile as a single `INVALID` opcode), the field falls back to `block.number`. Foundry 1.8 and later answer `arbBlockNumber()` themselves on chain ids they know as Arbitrum, 46630 and 4663 included, which is why the Foundry unit suite runs on the local chain id (see `test/foundry/Base.t.sol`). Covered by `test_fixed_C_F2_sameParentBlockIsOrderedByTheChainsOwnBlock`.
 
 ### Version 1 (deployed on testnet 2026-12-08, superseded)
 

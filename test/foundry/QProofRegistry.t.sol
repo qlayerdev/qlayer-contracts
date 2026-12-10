@@ -44,8 +44,9 @@ contract QProofRegistryTest is RegistryTest {
         assertTrue(proofs.isAnchored(C1, qid));
     }
 
-    /// Without the precompile (a local dev chain) or with the stub a fork shows for it (one
-    /// INVALID opcode), the chain's own block is `block.number`.
+    /// Without the precompile (a local dev chain) or with a reverting stub in its place (one
+    /// INVALID opcode, what a fork shows for it on Foundry before 1.8), the chain's own block
+    /// is `block.number`.
     function test_anchorProof_fallsBackToBlockNumberWithoutArbSys() public {
         vm.roll(5_000);
         vm.etch(ARB_SYS, hex"");

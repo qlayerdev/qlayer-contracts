@@ -37,15 +37,23 @@ contract QIdentityKeyRegistryTest is RegistryTest {
 
     // ---- qid derivation
 
-    function test_qidFor_matchesTheDocumentedFormula() public view {
-        bytes32 expected = keccak256(abi.encode(keccak256("QLAYER:QID:v1"), TESTNET_CHAIN_ID, alice, SALT));
-        assertEq(registry.qidFor(alice, SALT), expected);
+    function test_qidFor_matchesTheDocumentedFormula() public {
+        bytes32 expected = keccak256(abi.encode(keccak256("QLAYER:QID:v1"), block.chainid, alice, SALT));
+        assertEq(registry.qidFor(alice, SALT), expected, "on the local chain id");
+        vm.chainId(TESTNET_CHAIN_ID);
+        expected = keccak256(abi.encode(keccak256("QLAYER:QID:v1"), TESTNET_CHAIN_ID, alice, SALT));
+        assertEq(registry.qidFor(alice, SALT), expected, "on the Robinhood testnet chain id");
     }
 
     function test_qidFor_isScopedToTheChain() public {
+        bytes32 onLocal = registry.qidFor(alice, SALT);
+        vm.chainId(TESTNET_CHAIN_ID);
         bytes32 onTestnet = registry.qidFor(alice, SALT);
         vm.chainId(MAINNET_CHAIN_ID);
-        assertTrue(registry.qidFor(alice, SALT) != onTestnet);
+        bytes32 onMainnet = registry.qidFor(alice, SALT);
+        assertTrue(onLocal != onTestnet, "local vs testnet");
+        assertTrue(onTestnet != onMainnet, "testnet vs mainnet");
+        assertTrue(onLocal != onMainnet, "local vs mainnet");
     }
 
     function testFuzz_qidFor_distinctInputsGiveDistinctIds(address a, address b, bytes32 s1, bytes32 s2) public view {
@@ -179,8 +187,9 @@ contract QIdentityKeyRegistryTest is RegistryTest {
         assertEq(_key(bob, other, PK1), 1);
     }
 
-    /// Without the precompile (a local dev chain) or with the stub a fork shows for it (one
-    /// INVALID opcode), the chain's own block is `block.number`.
+    /// Without the precompile (a local dev chain) or with a reverting stub in its place (one
+    /// INVALID opcode, what a fork shows for it on Foundry before 1.8), the chain's own block
+    /// is `block.number`.
     function test_blocks_fallBackToBlockNumberWithoutArbSys() public {
         bytes32 qid = _identity(alice, SALT);
         vm.roll(1_234);

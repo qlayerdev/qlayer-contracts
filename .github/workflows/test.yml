@@ -17,9 +17,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Pinned: a moving `stable` broke the lane when 1.10 arrived. Bump deliberately and run
+      # both forge lanes in README on the new version first.
       - uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          version: v1.10.1
       # forge-std comes from npm (foundry.toml: libs = ["node_modules"]).
       - run: npm ci
       - name: In-process EVM lane (solc-js + ganache)

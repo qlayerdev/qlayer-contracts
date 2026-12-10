@@ -28,9 +28,17 @@ contract SettableArbSys {
 }
 
 /// Shared deployment for the Foundry lane: the two registries exactly as the deployment
-/// script creates them, on the Robinhood testnet chain id so QIDs match that network, and
-/// with a mock ArbSys so the chain's own block differs from `block.number` as it does there.
+/// script creates them, with a mock ArbSys so the chain's own block differs from
+/// `block.number` as it does on Robinhood Chain.
+///
+/// The suite runs on the local chain id, not the Robinhood one. Foundry 1.8 and later know
+/// 46630 and 4663 as Arbitrum chains and answer `ArbSys.arbBlockNumber()` at address 100
+/// themselves there (the fork's L2 block, or `block.number` without a fork), so code placed
+/// at that address with `vm.etch` is never reached for that selector. On a chain id Foundry
+/// does not treat as Arbitrum the mock is honoured by every Foundry version. The tests that
+/// depend on the chain id (QID derivation) set it explicitly.
 abstract contract RegistryTest is Test {
+    uint256 internal constant LOCAL_CHAIN_ID = 31337;
     uint256 internal constant TESTNET_CHAIN_ID = 46630;
     uint256 internal constant MAINNET_CHAIN_ID = 4663;
     address internal constant ARB_SYS = address(100);
@@ -48,7 +56,7 @@ abstract contract RegistryTest is Test {
     address internal bob = makeAddr("bob");
 
     function setUp() public virtual {
-        vm.chainId(TESTNET_CHAIN_ID);
+        vm.chainId(LOCAL_CHAIN_ID);
         vm.roll(1_000);
         vm.etch(ARB_SYS, type(MockArbSys).runtimeCode);
         vm.label(ARB_SYS, "ArbSys");
