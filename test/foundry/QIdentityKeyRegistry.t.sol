@@ -104,6 +104,8 @@ contract QIdentityKeyRegistryTest is RegistryTest {
         assertEq(k.algorithm, FALCON);
         assertEq(k.registeredBlock, 1_234);
         assertEq(k.revokedBlock, 0);
+        assertEq(k.registeredArbBlock, 1_234 + ARB_OFFSET, "the chain's own block comes from ArbSys");
+        assertEq(k.revokedArbBlock, 0);
         assertTrue(registry.isActive(qid, 1));
         (, uint64 keyCount, uint64 active) = registry.identity(qid);
         assertEq(keyCount, 1);
@@ -126,6 +128,9 @@ contract QIdentityKeyRegistryTest is RegistryTest {
         assertEq(old.pubKeyHash, PK1, "history is not rewritten");
         assertEq(old.registeredBlock, 2_000);
         assertEq(old.revokedBlock, 2_500);
+        assertEq(old.registeredArbBlock, 2_000 + ARB_OFFSET);
+        assertEq(old.revokedArbBlock, 2_500 + ARB_OFFSET);
+        assertEq(registry.keyAt(qid, 2).revokedArbBlock, 0);
         assertFalse(registry.isActive(qid, 1));
         assertTrue(registry.isActive(qid, 2));
         (, uint64 keyCount, uint64 active) = registry.identity(qid);
@@ -174,6 +179,21 @@ contract QIdentityKeyRegistryTest is RegistryTest {
         assertEq(_key(bob, other, PK1), 1);
     }
 
+    /// Without the precompile (a local dev chain) or with the stub a fork shows for it (one
+    /// INVALID opcode), the chain's own block is `block.number`.
+    function test_blocks_fallBackToBlockNumberWithoutArbSys() public {
+        bytes32 qid = _identity(alice, SALT);
+        vm.roll(1_234);
+        vm.etch(ARB_SYS, hex"");
+        _key(alice, qid, PK1);
+        assertEq(registry.keyAt(qid, 1).registeredArbBlock, 1_234, "no code at address 100");
+        vm.roll(1_300);
+        vm.etch(ARB_SYS, hex"fe");
+        vm.prank(alice);
+        registry.revokeKey(qid, 1);
+        assertEq(registry.keyAt(qid, 1).revokedArbBlock, 1_300, "reverting stub at address 100");
+    }
+
     function testFuzz_registerKey_onlyTheControllerEverSucceeds(address caller, bytes32 pk) public {
         vm.assume(caller != alice && pk != bytes32(0));
         bytes32 qid = _identity(alice, SALT);
@@ -220,6 +240,7 @@ contract QIdentityKeyRegistryTest is RegistryTest {
         registry.revokeKey(qid, 1);
         assertFalse(registry.isActive(qid, 1));
         assertEq(registry.keyAt(qid, 1).revokedBlock, 3_000);
+        assertEq(registry.keyAt(qid, 1).revokedArbBlock, 3_000 + ARB_OFFSET);
         (, uint64 keyCount, uint64 active) = registry.identity(qid);
         assertEq(keyCount, 1);
         assertEq(active, 0);

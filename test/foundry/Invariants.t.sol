@@ -18,14 +18,25 @@ contract RegistryHandler is Test {
         bytes32 algorithm;
         uint64 registeredBlock;
         uint64 revokedBlock;
+        uint64 registeredArbBlock;
+        uint64 revokedArbBlock;
     }
 
     struct ModelAnchor {
         bytes32 qid;
         uint64 keyVersion;
         uint64 blockNumber;
+        uint64 arbBlockNumber;
         address submitter;
     }
+
+    struct AnchorKey {
+        bytes32 qid;
+        bytes32 commitment;
+    }
+
+    /// The mock ArbSys in Base.t.sol reports `block.number + ARB_OFFSET`.
+    uint64 internal constant ARB_OFFSET = 1_000_000;
 
     QIdentityKeyRegistry internal immutable registry;
     QProofRegistry internal immutable proofs;
@@ -37,8 +48,8 @@ contract RegistryHandler is Test {
     mapping(bytes32 => uint64) public keyCount;
     mapping(bytes32 => uint64) public activeVersion;
     mapping(bytes32 => mapping(uint64 => ModelKey)) internal keys;
-    bytes32[] public commitments;
-    mapping(bytes32 => ModelAnchor) internal anchors;
+    AnchorKey[] public anchorKeys;
+    mapping(bytes32 => mapping(bytes32 => ModelAnchor)) internal anchors; // qid => commitment
 
     uint256 public created;
     uint256 public registered;
@@ -59,16 +70,20 @@ contract RegistryHandler is Test {
         return qids.length;
     }
 
-    function commitmentCount() external view returns (uint256) {
-        return commitments.length;
+    function anchorCount() external view returns (uint256) {
+        return anchorKeys.length;
     }
 
     function modelKey(bytes32 qid, uint64 version) external view returns (ModelKey memory) {
         return keys[qid][version];
     }
 
-    function modelAnchor(bytes32 commitment) external view returns (ModelAnchor memory) {
-        return anchors[commitment];
+    function modelAnchor(bytes32 qid, bytes32 commitment) external view returns (ModelAnchor memory) {
+        return anchors[qid][commitment];
+    }
+
+    function _arbBlock() internal view returns (uint64) {
+        return uint64(block.number) + ARB_OFFSET;
     }
 
     function _advance(uint8 by) internal {
@@ -115,8 +130,11 @@ contract RegistryHandler is Test {
         uint64 version = registry.registerKey(qid, pubKeyHash, algorithm);
         assertEq(version, keyCount[qid] + 1, "versions are consecutive");
         uint64 previous = activeVersion[qid];
-        if (previous != 0) keys[qid][previous].revokedBlock = uint64(block.number);
-        keys[qid][version] = ModelKey(pubKeyHash, algorithm, uint64(block.number), 0);
+        if (previous != 0) {
+            keys[qid][previous].revokedBlock = uint64(block.number);
+            keys[qid][previous].revokedArbBlock = _arbBlock();
+        }
+        keys[qid][version] = ModelKey(pubKeyHash, algorithm, uint64(block.number), 0, _arbBlock(), 0);
         keyCount[qid] = version;
         activeVersion[qid] = version;
         registered++;
@@ -152,6 +170,7 @@ contract RegistryHandler is Test {
         }
         registry.revokeKey(qid, version);
         keys[qid][version].revokedBlock = uint64(block.number);
+        keys[qid][version].revokedArbBlock = _arbBlock();
         if (activeVersion[qid] == version) activeVersion[qid] = 0;
         revoked++;
     }
@@ -160,7 +179,8 @@ contract RegistryHandler is Test {
         if (qids.length == 0) return;
         _advance(by);
         bytes32 qid = _pick(idSeed);
-        // A small commitment space, so collisions with existing anchors are common.
+        // A small commitment space, so collisions with existing anchors are common, both
+        // under the same identity (refused) and under another one (an independent record).
         bytes32 commitment = bytes32(uint256(commitmentSeed % 48));
         // Half the time the active version (if any), otherwise any version including bad ones.
         uint64 version =
@@ -168,14 +188,14 @@ contract RegistryHandler is Test {
         vm.prank(controller[qid]);
         if (commitment == bytes32(0)) {
             vm.expectRevert(QProofRegistry.ZeroCommitment.selector);
-        } else if (anchors[commitment].blockNumber != 0) {
+        } else if (anchors[qid][commitment].blockNumber != 0) {
             vm.expectRevert(QProofRegistry.AlreadyAnchored.selector);
         } else if (version == 0 || version != activeVersion[qid]) {
             vm.expectRevert(QProofRegistry.KeyNotActive.selector);
         } else {
             proofs.anchorProof(commitment, qid, version);
-            anchors[commitment] = ModelAnchor(qid, version, uint64(block.number), controller[qid]);
-            commitments.push(commitment);
+            anchors[qid][commitment] = ModelAnchor(qid, version, uint64(block.number), _arbBlock(), controller[qid]);
+            anchorKeys.push(AnchorKey(qid, commitment));
             anchored++;
             return;
         }
@@ -244,6 +264,10 @@ contract RegistryInvariants is RegistryTest {
                 assertEq(k.algorithm, m.algorithm);
                 assertEq(k.registeredBlock, m.registeredBlock);
                 assertEq(k.revokedBlock, m.revokedBlock);
+                assertEq(k.registeredArbBlock, m.registeredArbBlock);
+                assertEq(k.revokedArbBlock, m.revokedArbBlock);
+                assertEq(k.revokedArbBlock == 0, k.revokedBlock == 0, "both clocks agree on whether it is revoked");
+                assertTrue(k.revokedArbBlock == 0 || k.revokedArbBlock >= k.registeredArbBlock);
                 assertTrue(k.pubKeyHash != bytes32(0));
                 assertTrue(registry.algorithmAllowed(k.algorithm));
                 assertGe(k.registeredBlock, previousRegistered, "versions are registered in order");
@@ -260,21 +284,33 @@ contract RegistryInvariants is RegistryTest {
         }
     }
 
-    /// Anchors never change, were made by the identity's controller, and name a key that
-    /// was registered at or before the anchor block and not revoked before it.
+    /// Anchors never change, were made by the identity's controller, name a key that was
+    /// registered at or before the anchor block and not revoked before it (on both clocks),
+    /// and belong to one identity only.
     function invariant_anchorsAreImmutableAndWereAuthorized() public view {
-        for (uint256 i = 0; i < handler.commitmentCount(); i++) {
-            bytes32 commitment = handler.commitments(i);
-            QProofRegistry.Anchor memory a = proofs.getAnchor(commitment);
-            RegistryHandler.ModelAnchor memory m = handler.modelAnchor(commitment);
+        uint256 qidCount = handler.qidCount();
+        for (uint256 i = 0; i < handler.anchorCount(); i++) {
+            (bytes32 qid, bytes32 commitment) = handler.anchorKeys(i);
+            assertTrue(proofs.isAnchored(commitment, qid));
+            QProofRegistry.Anchor memory a = proofs.getAnchor(commitment, qid);
+            RegistryHandler.ModelAnchor memory m = handler.modelAnchor(qid, commitment);
+            assertEq(a.qid, qid);
             assertEq(a.qid, m.qid);
             assertEq(a.keyVersion, m.keyVersion);
             assertEq(a.blockNumber, m.blockNumber);
+            assertEq(a.arbBlockNumber, m.arbBlockNumber);
             assertEq(a.submitter, m.submitter);
             assertEq(a.submitter, registry.controllerOf(a.qid));
             QIdentityKeyRegistry.Key memory k = registry.keyAt(a.qid, a.keyVersion);
             assertLe(k.registeredBlock, a.blockNumber);
             assertTrue(k.revokedBlock == 0 || k.revokedBlock >= a.blockNumber);
+            assertLe(k.registeredArbBlock, a.arbBlockNumber);
+            assertTrue(k.revokedArbBlock == 0 || k.revokedArbBlock >= a.arbBlockNumber);
+            // The same commitment under a neighbouring identity exists only if that identity anchored it.
+            bytes32 other = handler.qids((i + 1) % qidCount);
+            if (other != qid && handler.modelAnchor(other, commitment).blockNumber == 0) {
+                assertFalse(proofs.isAnchored(commitment, other), "an anchor leaked to another identity");
+            }
         }
     }
 

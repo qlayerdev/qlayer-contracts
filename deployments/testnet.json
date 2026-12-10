@@ -5,8 +5,9 @@
   },
   "chainId": 46630,
   "compiler": "solc 0.8.28, evm shanghai, optimizer 200 runs",
-  "identityKeyRegistry": "0x4831Ca754ddd299E916b600D47377ae2d90a4df0",
+  "contractsVersion": 2,
+  "identityKeyRegistry": "0xF769BF98eF802CdB8A5D5ff4666B67C8187323fa",
   "network": "testnet",
-  "proofRegistry": "0x278e5E1869dA081659f0c24eEE7ca7A5AdC8341a",
+  "proofRegistry": "0x0863D053b8ee06b33c26F1329559a59bDAd6A6bb",
   "schemaVersion": 1
 }

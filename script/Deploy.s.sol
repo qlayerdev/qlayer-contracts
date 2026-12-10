@@ -19,6 +19,10 @@ contract Deploy is Script {
     uint256 internal constant MAINNET_CHAIN_ID = 4663;
     uint256 internal constant LOCAL_CHAIN_ID = 31337;
 
+    /// Version of the registries in src/ (see @custom:version in the contracts), recorded in
+    /// the deployment JSON so a stale record is detected (test_fork_recordedDeployment...).
+    uint256 public constant CONTRACTS_VERSION = 2;
+
     string internal constant DILITHIUM = "cellframe-dap/dilithium-mode1/sha3-256/dap-sign-v1";
     string internal constant FALCON = "cellframe-dap/falcon/sha3-256/dap-sign-v1";
 
@@ -58,6 +62,7 @@ contract Deploy is Script {
 
         string memory root = "deployment";
         vm.serializeUint(root, "schemaVersion", 1);
+        vm.serializeUint(root, "contractsVersion", CONTRACTS_VERSION);
         vm.serializeUint(root, "chainId", block.chainid);
         vm.serializeString(root, "network", name);
         vm.serializeAddress(root, "identityKeyRegistry", address(registry));

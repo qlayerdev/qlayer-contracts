@@ -58,6 +58,9 @@ test('key registration: controller only, allowlist, non-zero, monotonic versions
   const k1 = await reg.keyAt(qid, 1), k2 = await reg.keyAt(qid, 2);
   assert.equal(k1.pubKeyHash, H('k1')); assert.ok(k1.revokedBlock > 0n, 'old key revoked at rotation');
   assert.equal(k2.revokedBlock, 0n);
+  // ganache has no ArbSys precompile, so the chain's own block falls back to block.number.
+  assert.equal(k1.registeredArbBlock, k1.registeredBlock); assert.equal(k1.revokedArbBlock, k1.revokedBlock);
+  assert.equal(k2.revokedArbBlock, 0n);
   assert.equal(await reg.isActive(qid, 1), false);
   assert.equal(await reg.isActive(qid, 2), true);
   await reverts(reg, 'keyAt', [qid, 3], 'UnknownKeyVersion');
@@ -72,10 +75,13 @@ test('anchoring: controller only, active key only, duplicates rejected, records 
   await reverts(proofs, 'anchorProof', [c, qid, 9], 'KeyNotActive');
   const rc = await (await proofs.anchorProof(c, qid, 2)).wait();
   console.log(`  local EVM gas: anchorProof=${rc.gasUsed}`);
-  const a = await proofs.getAnchor(c);
+  const a = await proofs.getAnchor(c, qid);
   assert.equal(a.qid, qid); assert.equal(a.keyVersion, 2n); assert.equal(a.submitter, await alice.getAddress());
+  assert.equal(a.arbBlockNumber, a.blockNumber, 'no ArbSys on ganache: falls back to block.number');
+  assert.equal(await proofs.isAnchored(c, qid), true);
   await reverts(proofs, 'anchorProof', [c, qid, 2], 'AlreadyAnchored');
-  await reverts(proofs, 'getAnchor', [H('unknown')], 'NotAnchored');
+  await reverts(proofs, 'getAnchor', [H('unknown'), qid], 'NotAnchored');
+  assert.equal(await proofs.isAnchored(H('unknown'), qid), false);
 });
 
 test('revocation: controller only, once, blocks new anchors, keeps history', async () => {
@@ -87,7 +93,7 @@ test('revocation: controller only, once, blocks new anchors, keeps history', asy
   const [, , active] = await reg.identity(qid);
   assert.equal(active, 0n);
   await reverts(proofs, 'anchorProof', [H('commitment-2'), qid, 2], 'KeyNotActive');
-  const old = await proofs.getAnchor(H('commitment-1'));
+  const old = await proofs.getAnchor(H('commitment-1'), qid);
   assert.equal(old.keyVersion, 2n, 'historical anchor still inspectable after revocation');
 });
 
@@ -97,4 +103,18 @@ test('identities are isolated per controller', async () => {
   const qa = await reg.qidFor(await alice.getAddress(), H('salt-1'));
   assert.notEqual(qa, qb);
   await reverts(reg, 'registerKey', [qb, H('x'), DIL], 'NotController');
+});
+
+test('the same commitment under another identity is an independent record (C-F1 fix)', async () => {
+  const qa = await reg.qidFor(await alice.getAddress(), H('salt-1'));
+  const qb = await reg.qidFor(await bob.getAddress(), H('salt-1'));
+  const c = H('commitment-1'); // already anchored by alice under qa
+  await (await reg.connect(bob).registerKey(qb, H('kb'), FAL)).wait();
+  await (await proofs.connect(bob).anchorProof(c, qb, 1)).wait(); // does not revert: not shared with qa
+  const a = await proofs.getAnchor(c, qa), b = await proofs.getAnchor(c, qb);
+  assert.equal(a.submitter, await alice.getAddress()); assert.equal(a.keyVersion, 2n, "alice record is unchanged");
+  assert.equal(b.submitter, await bob.getAddress()); assert.equal(b.keyVersion, 1n);
+  assert.equal(await proofs.isAnchored(c, H('some other qid')), false);
+  await reverts(proofs, 'getAnchor', [c, H('some other qid')], 'NotAnchored');
+  await reverts(proofs, 'anchorProof', [c, qb, 1], 'AlreadyAnchored', bob);
 });

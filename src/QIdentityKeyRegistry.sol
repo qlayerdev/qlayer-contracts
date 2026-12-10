@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {ArbBlock} from "./ArbBlock.sol";
+
 /// @title QLAYER identity + key registry (Genesis, PRD FR-03 / §8)
 /// @notice Binds versioned public-key commitments to a wallet controller and keeps
 ///         append-only key history. No value custody, no admin, not upgradeable.
@@ -8,12 +10,15 @@ pragma solidity 0.8.28;
 ///         `pubKeyHash` is SHA-256 of the provider's serialized public key (QLP-001 key.id);
 ///         possession is checked off-chain by the registering client only.
 ///         Controller authority is a classical EVM account (bootstrap trust, PRD §9).
+/// @custom:version 2 Records the chain's own block next to `block.number` (fix for C-F2).
 contract QIdentityKeyRegistry {
     struct Key {
         bytes32 pubKeyHash;
-        bytes32 algorithm;      // keccak256 of the exact AlgorithmId string
-        uint64 registeredBlock;
-        uint64 revokedBlock;    // 0 = not revoked
+        bytes32 algorithm;         // keccak256 of the exact AlgorithmId string
+        uint64 registeredBlock;    // Solidity block.number: the parent chain's block on Arbitrum Orbit chains
+        uint64 revokedBlock;       // 0 = not revoked
+        uint64 registeredArbBlock; // the chain's own block (ArbSys.arbBlockNumber); block.number elsewhere
+        uint64 revokedArbBlock;    // 0 = not revoked
     }
     struct Identity {
         address controller;
@@ -75,13 +80,16 @@ contract QIdentityKeyRegistry {
     {
         if (pubKeyHash == bytes32(0)) revert ZeroKeyHash();
         if (!algorithmAllowed[algorithm]) revert AlgorithmNotAllowed();
+        uint64 arbBlock = ArbBlock.number();
         Identity storage id = identities[qid];
         if (id.activeVersion != 0) {
-            keys[qid][id.activeVersion].revokedBlock = uint64(block.number);
+            Key storage previous = keys[qid][id.activeVersion];
+            previous.revokedBlock = uint64(block.number);
+            previous.revokedArbBlock = arbBlock;
             emit KeyRevoked(qid, id.activeVersion);
         }
         version = ++id.keyCount;
-        keys[qid][version] = Key(pubKeyHash, algorithm, uint64(block.number), 0);
+        keys[qid][version] = Key(pubKeyHash, algorithm, uint64(block.number), 0, arbBlock, 0);
         id.activeVersion = version;
         emit KeyRegistered(qid, version, pubKeyHash, algorithm);
     }
@@ -91,6 +99,7 @@ contract QIdentityKeyRegistry {
         if (k.registeredBlock == 0) revert UnknownKeyVersion();
         if (k.revokedBlock != 0) revert AlreadyRevoked();
         k.revokedBlock = uint64(block.number);
+        k.revokedArbBlock = ArbBlock.number();
         if (identities[qid].activeVersion == version) identities[qid].activeVersion = 0;
         emit KeyRevoked(qid, version);
     }
